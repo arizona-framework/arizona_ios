@@ -4,7 +4,7 @@
 #     renderer compiles to an empty module there and is exercised below.
 #   - simulator-e2e (macOS): builds arizona's e2e test server from an arizona
 #     checkout, checks this client's wire codes against that checkout's headers,
-#     and drives the /native examples on an iOS Simulator, which reaches the host
+#     and drives the /json examples on an iOS Simulator, which reaches the host
 #     server on localhost directly.
 #
 # The arizona it runs against is pinned in `.arizona-version` (a release tag),

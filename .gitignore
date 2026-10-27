@@ -11,3 +11,6 @@ DerivedData/
 *.xcworkspace/
 
 .DS_Store
+
+# Pinned arizona checkout (`make arizona`, and CI)
+/_arizona/

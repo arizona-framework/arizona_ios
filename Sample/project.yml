@@ -1,7 +1,7 @@
 # XcodeGen spec for the sample app + UI-test bundle. Generate the Xcode project
 # with `xcodegen generate` (run from this directory) -- the .xcodeproj is not
 # committed (mirrors the Android client carrying declarative Gradle files, not an
-# IDE project blob). The Makefile's build-ios/test-ios run it for you.
+# IDE project blob). `make build`/`make e2e` run it for you.
 name: Sample
 options:
   bundleIdPrefix: dev.arizona
@@ -9,7 +9,7 @@ options:
     iOS: "16.0"
   createIntermediateGroups: true
 packages:
-  # The local Swift package (clients/ios) providing AzWire + AzClientUI.
+  # The local Swift package (this repo's root) providing AzWire + AzClientUI.
   Arizona:
     path: ..
 targets:

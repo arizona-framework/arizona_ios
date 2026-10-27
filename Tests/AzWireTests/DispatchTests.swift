@@ -104,7 +104,7 @@ final class DispatchTests: XCTestCase {
     // required key crash the live process.
     // ----------------------------------------------------------------------
     // The az -> node registry vs. nodes the DIFF creates. Mirrors
-    // clients/android .../DispatchTest.kt and e2e/utils/native_client.test.js.
+    // arizona_android's DispatchTest.kt and arizona's e2e/utils/native_client.test.js.
     // ----------------------------------------------------------------------
 
     // A view root whose single `#slot` (az "R-0t0") holds the swappable content.

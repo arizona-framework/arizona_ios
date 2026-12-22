@@ -7,7 +7,7 @@ import XCTest
 /// again; and the fresh connections answering navigates no person issued are
 /// bounded. Mirrors arizona's e2e/utils/json_client.js.
 final class NavigationTests: XCTestCase {
-    private let counterFrame = ##"{"d":["native_counter","0"],"f":"1M2KTR","s":["{\"type\":\"Column\",\"az\":\"1M2KTR-0\",\"az_view\":true,\"id\":",",\"children\":[{\"type\":\"Text\",\"az\":\"1M2KTR-1\",\"children\":[\"Count: \",{\"type\":\"#slot\",\"az\":\"1M2KTR-1t0\",\"children\":[","]}]},{\"type\":\"Button\",\"az\":\"1M2KTR-2\",\"on_tap\":[0,\"inc\"],\"children\":[\"+\"]},{\"type\":\"Button\",\"az\":\"1M2KTR-3\",\"on_tap\":[10,\"/native/menu\"],\"children\":[\"menu\"]}]}"]}"##
+    private let counterFrame = ##"{"d":["json_counter","0"],"f":"1M2KTR","s":["{\"type\":\"Column\",\"az\":\"1M2KTR-0\",\"az_view\":true,\"id\":",",\"children\":[{\"type\":\"Text\",\"az\":\"1M2KTR-1\",\"children\":[\"Count: \",{\"type\":\"#slot\",\"az\":\"1M2KTR-1t0\",\"children\":[","]}]},{\"type\":\"Button\",\"az\":\"1M2KTR-2\",\"on_tap\":[0,\"inc\"],\"children\":[\"+\"]},{\"type\":\"Button\",\"az\":\"1M2KTR-3\",\"on_tap\":[10,\"/json/menu\"],\"children\":[\"menu\"]}]}"]}"##
 
     private final class Recorder {
         var sockets: [MockTransport] = []
@@ -22,7 +22,7 @@ final class NavigationTests: XCTestCase {
         let client: AzClient
         let rec: Recorder
 
-        init(path: String = "/native/counter") {
+        init(path: String = "/json/counter") {
             let rec = Recorder()
             self.rec = rec
             client = AzClient(
@@ -53,10 +53,10 @@ final class NavigationTests: XCTestCase {
         }
     }
 
-    private let counterUrl = "_az_path=%2Fnative%2Fcounter&_az_reconnect=1"
+    private let counterUrl = "_az_path=%2Fjson%2Fcounter&_az_reconnect=1"
 
     private func mount(ref: Int? = nil, effects: String? = nil) -> String {
-        var frame = "{\"o\":[[8,\"native_counter\",\(counterFrame)]]"
+        var frame = "{\"o\":[[8,\"json_counter\",\(counterFrame)]]"
         if let effects { frame += ",\"e\":\(effects)" }
         if let ref { frame += ",\"r\":\(ref)" }
         return frame + "}"
@@ -123,7 +123,7 @@ final class NavigationTests: XCTestCase {
         h.current.simulateText(mount(ref: 7))
 
         XCTAssertEqual(Set(h.client.navOwed.keys), [1])
-        XCTAssertEqual(h.client.shownPath, "/native/counter")
+        XCTAssertEqual(h.client.shownPath, "/json/counter")
     }
 
     // MARK: - The reconnect URL follows the page on screen (R4)
@@ -182,11 +182,11 @@ final class NavigationTests: XCTestCase {
     // The launch path is a page too: its query rides as plain params, not in
     // `_az_path`, where the server would read it as part of the route.
     func testTheLaunchPathsQueryRidesAsParams() {
-        let h = Harness(path: "/native/b?q=1#sec")
+        let h = Harness(path: "/json/b?q=1#sec")
 
         h.client.connect()
 
-        XCTAssertEqual(h.currentUrl, "ws://localhost:4040/ws?_az_path=%2Fnative%2Fb&q=1%23sec&_az_reconnect=1")
+        XCTAssertEqual(h.currentUrl, "ws://localhost:4040/ws?_az_path=%2Fjson%2Fb&q=1%23sec&_az_reconnect=1")
     }
 
     // A reply that navigates again (a halt redirect) did not put its page on
@@ -197,7 +197,7 @@ final class NavigationTests: XCTestCase {
 
         h.current.simulateText(reply(ref: 1, effects: ##"[[10,"/login"]]"##))
 
-        XCTAssertEqual(h.client.shownPath, "/native/counter")
+        XCTAssertEqual(h.client.shownPath, "/json/counter")
         XCTAssertEqual(navFrames(h.current).last, navFrame("/login", "", 2))
 
         h.current.simulateText(mount(ref: 2))
@@ -267,7 +267,7 @@ final class NavigationTests: XCTestCase {
         h.current.simulateClose(1006)
         h.client.navigate("/a")
 
-        h.client.navigate("/native/counter")
+        h.client.navigate("/json/counter")
 
         XCTAssertNil(h.client.pendingNav)
         h.runReconnects()
@@ -295,11 +295,11 @@ final class NavigationTests: XCTestCase {
     // the reconnect mounts that very page, so there is nothing left to send.
     func testAPendingNavigateNamingThePageOnScreenIsDroppedAtTheResync() {
         let h = connected()
-        h.client.navigate("/native/counter")
-        XCTAssertEqual(navFrames(h.current), [navFrame("/native/counter", "", 1)])
+        h.client.navigate("/json/counter")
+        XCTAssertEqual(navFrames(h.current), [navFrame("/json/counter", "", 1)])
 
         h.current.simulateClose(1006)
-        XCTAssertEqual(h.client.pendingNav?.target, "/native/counter")
+        XCTAssertEqual(h.client.pendingNav?.target, "/json/counter")
         h.runReconnects()
         openAndMount(h)
 
@@ -324,10 +324,10 @@ final class NavigationTests: XCTestCase {
     func testANavigateBeforeAnySocketConnectsFreshToItsPage() {
         let h = Harness()
 
-        h.client.navigate("/native/menu?tab=b")
+        h.client.navigate("/json/menu?tab=b")
 
         XCTAssertEqual(h.socketCount, 1)
-        XCTAssertTrue(h.currentUrl.hasSuffix("_az_path=%2Fnative%2Fmenu&tab=b&_az_reconnect=1"), h.currentUrl)
+        XCTAssertTrue(h.currentUrl.hasSuffix("_az_path=%2Fjson%2Fmenu&tab=b&_az_reconnect=1"), h.currentUrl)
     }
 
     func testANavigateBeforeTheFirstMountConnectsFreshToItsPage() {
@@ -427,8 +427,8 @@ final class NavigationTests: XCTestCase {
 
         XCTAssertEqual(navFrames(h.current), [navFrame("/a", "", 1), navFrame("/b", "", 2)])
         XCTAssertEqual(h.socketCount, 1, "no full navigate either")
-        XCTAssertEqual(h.current.sent.last, #"["native_counter","saved",{}]"#, "other effects still run")
-        XCTAssertEqual(h.client.shownPath, "/native/counter")
+        XCTAssertEqual(h.current.sent.last, #"["json_counter","saved",{}]"#, "other effects still run")
+        XCTAssertEqual(h.client.shownPath, "/json/counter")
 
         h.current.simulateText(mount(ref: 2))
         XCTAssertEqual(h.client.shownPath, "/b")
@@ -446,7 +446,7 @@ final class NavigationTests: XCTestCase {
     func testANavigateEffectToAFragmentOfThePageOnScreenIsNotSent() {
         let h = connected()
 
-        h.current.simulateText(##"{"e":[[10,"#top"],[10,"/native/counter#x"],[10,"/elsewhere#x"]]}"##)
+        h.current.simulateText(##"{"e":[[10,"#top"],[10,"/json/counter#x"],[10,"/elsewhere#x"]]}"##)
 
         XCTAssertEqual(navFrames(h.current), [navFrame("/elsewhere#x", "", 1)])
     }
@@ -545,7 +545,7 @@ final class NavigationTests: XCTestCase {
         XCTAssertFalse(socket.sent.contains { $0.contains("saved") }, "the frame did not run")
         XCTAssertEqual(h.socketCount, 1)
         XCTAssertEqual(h.client.status, .disconnected)
-        XCTAssertEqual(h.client.shownPath, "/native/counter")
+        XCTAssertEqual(h.client.shownPath, "/json/counter")
     }
 
     // Nor does a full navigate a tap still fires on the view left on screen.
@@ -626,7 +626,7 @@ final class NavigationTests: XCTestCase {
         let h = connected()
         let menu = childNodes(h.client.root!).first { $0.props["on_tap"]?.arrayValue?.first?.intValue == 10 }
         h.client.tap(menu!)
-        XCTAssertEqual(navFrames(h.current), [navFrame("/native/menu", "", 1)])
+        XCTAssertEqual(navFrames(h.current), [navFrame("/json/menu", "", 1)])
 
         h.current.simulateText(mount(ref: 1))
 

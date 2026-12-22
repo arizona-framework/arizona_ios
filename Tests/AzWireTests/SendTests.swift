@@ -23,7 +23,7 @@ final class SendTests: XCTestCase {
     private func client(_ socket: MockTransport) -> AzClient {
         AzClient(
             baseUrl: "http://localhost:4040",
-            path: "/native/v",
+            path: "/json/v",
             makeTransport: { _ in socket },
             runOnMain: { $0() },
             runAfter: { _, _ in })
@@ -61,7 +61,7 @@ final class SendTests: XCTestCase {
         var sockets: [MockTransport] = []
         let c = AzClient(
             baseUrl: "http://localhost:4040",
-            path: "/native/v",
+            path: "/json/v",
             makeTransport: { _ in let m = MockTransport(); sockets.append(m); return m },
             runOnMain: { $0() },
             runAfter: { _, item in item.perform() })

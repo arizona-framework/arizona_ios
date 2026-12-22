@@ -1,7 +1,7 @@
 # Arizona iOS client
 
 The **iOS client** for [Arizona](https://github.com/arizona-framework/arizona)'s
-`?native` (JSON) render target -- the native counterpart of the browser client in
+`?json` render target -- the native counterpart of the browser client in
 arizona's `assets/js/` and of the [Android client](https://github.com/arizona-framework/arizona_android).
 The server holds all state and logic and ships a cached-statics + diff stream over a
 WebSocket; this thin client rebuilds a **SwiftUI** view tree from it and relays events
@@ -10,7 +10,7 @@ back. No app logic runs on the device.
 The wire protocol is defined by arizona's `include/arizona_wire.hrl` and
 `include/arizona_effect.hrl`; `make check-wire` compares this client's codes against
 them. The client contract is in arizona's
-[`docs/native.md`](https://github.com/arizona-framework/arizona/blob/main/docs/native.md).
+[`docs/json.md`](https://github.com/arizona-framework/arizona/blob/main/docs/json.md).
 
 It is built and tested against the arizona ref pinned in `.arizona-version`: an arizona
 release tag, or `main` between releases. A tag means an arizona change never breaks it
@@ -23,7 +23,7 @@ the pin moves to the next release tag.
 - **`AzWire`** -- the protocol logic: op codes (`Wire.swift`), the node tree, the
   WebSocket client and its transport. Pure Swift, tested on any platform.
 - **`AzClientUI`** -- the vocabulary-agnostic SwiftUI renderer.
-- **`Sample/`** -- an XcodeGen app spec plus XCUITest e2e that open `/native/menu` and
+- **`Sample/`** -- an XcodeGen app spec plus XCUITest e2e that open `/json/menu` and
   drive each example.
 
 ## Verify

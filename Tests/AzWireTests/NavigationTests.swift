@@ -342,6 +342,30 @@ final class NavigationTests: XCTestCase {
         XCTAssertEqual(navFrames(h.current), [])
     }
 
+    // A close ends that session, not the client: connecting again opens one whose
+    // open and frames count, while the closed socket's still do not.
+    func testConnectAfterCloseStartsANewSession() {
+        let h = connected()
+        let old = h.current
+        h.client.close()
+        h.client.connect()
+        XCTAssertEqual(h.socketCount, 2)
+
+        h.current.simulateOpen()
+        XCTAssertEqual(h.current.sent.filter { $0.hasPrefix("[\"cached_fps\"") }.count, 1)
+        h.current.simulateText(mount().replacingOccurrences(of: "\"0\"]", with: "\"3\"]"))
+        XCTAssertTrue(flatText(h.client.root!).contains("Count: 3"))
+
+        old.simulateText(mount().replacingOccurrences(of: "\"0\"]", with: "\"7\"]"))
+        XCTAssertTrue(flatText(h.client.root!).contains("Count: 3"))
+
+        h.client.navigate("/b")
+        XCTAssertEqual(navFrames(h.current).count, 1, "a navigate goes out")
+        h.current.simulateClose(1006)
+        h.runReconnects()
+        XCTAssertEqual(h.socketCount, 3, "a drop reconnects")
+    }
+
     // MARK: - Connecting fresh (R7)
 
     func testANavigateBeforeAnySocketConnectsFreshToItsPage() {

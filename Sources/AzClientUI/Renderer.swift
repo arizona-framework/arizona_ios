@@ -100,6 +100,10 @@ public final class ArizonaClient: ObservableObject {
     public func connect() { raw.connect() }
     public func close() { raw.close() }
     public func navigate(_ path: String) { raw.navigate(path) }
+    /// Call from a real touch or key handler before acting on the view (`tap`
+    /// already does): a navigate it issues is then a person's, never bounded as a
+    /// loop the view makes on its own.
+    public func noteUserInput() { raw.noteUserInput() }
     public func pushEvent(_ event: String, payload: JSONValue = .object([:])) { raw.pushEvent(event, payload: payload) }
     public func tap(_ node: Node, prop: String = "on_tap") { raw.tap(node, prop: prop) }
     public func forceDrop() { raw.forceDrop() }

@@ -55,18 +55,26 @@ final class SendTests: XCTestCase {
         XCTAssertEqual(warnings, [#"frame dropped: no socket: ["v","inc",{}]"#])
     }
 
-    func testNavigateBeforeConnectIsReported() {
-        let c = client(MockTransport())
+    // A socket that has not opened yet carries nothing: a frame handed to it has
+    // no reply coming if the handshake fails, so it is reported, not sent.
+    func testEventWhileTheSocketIsConnectingIsReported() {
+        var sockets: [MockTransport] = []
+        let c = AzClient(
+            baseUrl: "http://localhost:4040",
+            path: "/native/v",
+            makeTransport: { _ in let m = MockTransport(); sockets.append(m); return m },
+            runOnMain: { $0() },
+            runAfter: { _, item in item.perform() })
+        c.connect()
+        sockets[0].simulateOpen()
+        sockets[0].simulateText(mount)
+        sockets[0].simulateClose(1006) // the reconnect runs at once, still connecting
 
-        c.navigate("/native/menu")
+        c.pushEvent("inc")
 
-        // The frame's object keys come out in no fixed order, so compare it decoded.
-        let prefix = "frame dropped: no socket: "
-        XCTAssertEqual(warnings.count, 1)
-        XCTAssertEqual(warnings.first?.hasPrefix(prefix), true)
-        XCTAssertEqual(
-            warnings.first.map { JSONValue.parse(String($0.dropFirst(prefix.count))) },
-            JSONValue.parse(#"["navigate",{"path":"/native/menu","qs":""}]"#))
+        XCTAssertEqual(sockets.count, 2)
+        XCTAssertEqual(sockets[1].sent, [], "nothing reaches a socket before it opens")
+        XCTAssertEqual(warnings, [#"frame dropped: no socket: ["v","inc",{}]"#])
     }
 
     func testEventOnAMountedViewIsSentWithoutAReport() {

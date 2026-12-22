@@ -31,7 +31,68 @@ func resetsBackoff(code: Int, mountedAt: Int?, now: Int) -> Bool {
     return code != wsCloseCrash || now - mountedAt >= crashStableMs
 }
 
-private func nowMs() -> Int { Int(Date().timeIntervalSince1970 * 1000) }
+func nowMs() -> Int { Int(Date().timeIntervalSince1970 * 1000) }
+
+/// The first reconnect attempt index whose backoff delay is the cap (10 s).
+let backoffCapAttempt = 3
+
+// The fresh connections that answer navigates issued with no user input are
+// bounded (mirrors navLoadDelay in assets/js/arizona-connection.js): past
+// `navLoadMax` within `navLoadWindowMs` each waits `navLoadFailsafeMs`, and that
+// slow state sticks until `navLoadQuietMs` passes with none. Two pages whose
+// navigates fail over the socket but mount fresh, each navigating to the other
+// on connect, would otherwise reconnect to each other as fast as the server
+// answers.
+let navLoadWindowMs = 300_000
+let navLoadMax = 10
+let navLoadFailsafeMs = 30_000
+let navLoadQuietMs = 30_000
+
+/// Split a navigation target into its path and query (the part after the first
+/// `?`, empty when there is none), as the navigate frame carries them.
+func splitTarget(_ target: String) -> (path: String, qs: String) {
+    let parts = target.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+    return (parts[0], parts.count > 1 ? parts[1] : "")
+}
+
+/// Is `c` a navigation this client runs? Only a bare navigate is one: a
+/// `transition` (and whatever it wraps) and a `patch` are web-only effects the
+/// client skips, like every effect but push_event and navigate.
+func isNavigation(_ c: JSONValue) -> Bool {
+    c.arrayValue?.first?.intValue == Effect.navigate
+}
+
+/// Does an effect list navigate away from the page `path`/`qs`, the page a
+/// navigate's reply answers for? Such a reply is itself a navigation (a redirect,
+/// a full navigate), so the page it asked for did not go on screen. One that only
+/// names a fragment of that page, and is no full navigate, has nothing to ask the
+/// server. A reply whose navigation this client skips put its page on screen.
+func navigates(_ effects: [JSONValue]?, path: String, qs: String) -> Bool {
+    (effects ?? []).contains { c in
+        guard isNavigation(c), let a = c.arrayValue else { return false }
+        if a.count > 2, a[2]["full"]?.boolValue == true { return true }
+        guard a.count > 1, let url = a[1].stringValue else { return true }
+        return !fragmentOf(url, path: path, qs: qs)
+    }
+}
+
+/// Does `url`, resolved against the page `path`/`qs`, name a fragment of it (the
+/// same path and query, an empty one included)? A native client has no `<base>`:
+/// the page is the base its URLs resolve against. Whether it carries a fragment at
+/// all is read off the `#` itself, so a bare trailing `#` counts, as in the
+/// reference client.
+func fragmentOf(_ url: String, path: String, qs: String) -> Bool {
+    guard let hash = url.firstIndex(of: "#") else { return false }
+    let ref = String(url[..<hash])
+    if ref.isEmpty { return true }
+    let pageQuery: String? = qs.isEmpty ? nil : qs
+    guard let base = URL(string: "http://page" + path + (qs.isEmpty ? "" : "?" + qs)),
+          let resolved = URL(string: ref, relativeTo: base)?.absoluteURL,
+          let comps = URLComponents(url: resolved, resolvingAgainstBaseURL: true)
+    else { return false }
+    let resolvedPath = comps.percentEncodedPath.isEmpty ? "/" : comps.percentEncodedPath
+    return resolvedPath == path && comps.percentEncodedQuery == pageQuery
+}
 
 // Heartbeat (mirror assets/js/arizona-worker.js): ping "0" every 30s, pong "1";
 // a pong still pending at the next tick means the socket is silently dead.
@@ -73,9 +134,15 @@ public final class AzClient {
     public var onChange: (() -> Void)?
 
     private let wsBase: String
-    // The reconnect URL. Updated in navigate() to the navigated path, so a dropped
-    // socket re-mounts where the user is, not the launch path.
+    // The reconnect URL: the page on screen. It moves only when a navigate's reply
+    // arrives that put its page on screen (or a full navigate connects fresh), never
+    // when a navigate is sent -- a reconnect after a lost navigate must re-mount
+    // the view the client shows, not the one it asked for.
     private var wsUrl: String
+    // The page on screen, the path and query as a navigate asked for them (as
+    // written, the way the web client keeps `_shownPath`/`_shownQs`).
+    private(set) var shownPath: String
+    private(set) var shownQs: String
 
     private let cache = FingerprintCache()
     private lazy var interleaver = Interleaver(cache)
@@ -103,7 +170,80 @@ public final class AzClient {
     private(set) var mountedAt: Int?
     private var heartbeatPending = false
     private var heartbeatItem: DispatchWorkItem?
+    // The backoff-delayed reconnect, or the delayed fresh connection of a bounded
+    // full navigate (see `navLoadDelay`).
     private var reconnectItem: DispatchWorkItem?
+
+    /// The clock, in ms. A variable so the logic tests can move time.
+    var clockMs: () -> Int = nowMs
+
+    // Reconnect to the page on screen (mirrors the reference JSON client).
+    // `live`: the socket has opened and not closed. `mountProof`: no mount yet on
+    // this socket, so its first OP_REPLACE is the one that puts the page on
+    // screen back. `ended`: a deliberate end (1000) stopped the reconnects.
+    private var live = false
+    private var mountProof = false
+    private var ended = false
+
+    /// A navigate frame sent on the open socket, owed its reply.
+    struct OwedNav: Equatable {
+        let path: String
+        let qs: String
+        /// The view had user input when it was issued (see `userActed`).
+        let acted: Bool
+    }
+
+    /// The one navigation waiting for the page on screen to be live again.
+    struct PendingNav: Equatable {
+        let path: String
+        let qs: String
+        /// The connect attempts started when it was pended (see `dials`).
+        let dials: Int
+        /// Requeued from a reply a close lost, not issued while down.
+        let lost: Bool
+        let acted: Bool
+
+        var target: String { qs.isEmpty ? path : path + "?" + qs }
+    }
+
+    // Connect attempts started so far, and whether the last one was scheduled at
+    // the backoff's cap: a pending navigation records the count when pended, and
+    // once an attempt started after it fails without opening, no socket is about
+    // to carry it, so it connects fresh to its page -- one a close lost (`lost`)
+    // only once an attempt at the cap fails, so a restart has time to come back.
+    private var dials = 0
+    private var dialCapped = false
+    private var nextCapped = false
+
+    // Reply refs: every navigate frame carries one, and the server answers it with
+    // exactly one frame carrying it back as "r".
+    private var nextRef = 1
+    /// The navigates sent on the open socket, by ref.
+    private(set) var navOwed: [Int: OwedNav] = [:]
+    /// The navigation a down socket could not carry -- issued while down, or owed
+    /// a reply a close lost -- sent once the reconnect's OP_REPLACE has put the
+    /// page on screen back. The last one wins.
+    private(set) var pendingNav: PendingNav?
+    // The reply ref of the last navigate sent: the reply to an older one runs no
+    // navigation it carries (newer wins).
+    private var lastNavRef: Int?
+
+    // While a server frame's effects run: what they send is no user input.
+    private var inFrame = false
+    /// A person acted on the view on screen since it mounted: the UI layer called
+    /// `noteUserInput()` from a real touch or key handler (`tap` does). A bare app
+    /// `navigate`/`pushEvent` is no person. Set to the issuing navigate's own
+    /// `acted` when its reply mounts the view, cleared at any other mount. A
+    /// navigate issued with no input since (one a view makes on connect) is what a
+    /// loop is made of; one answering a person's input is theirs.
+    private(set) var userActed = false
+    // While the effects of the reply to a navigate issued with no input run.
+    private var answeringNav = false
+    /// The fresh connection of a bounded full navigate is waiting its delay: the
+    /// client has no open socket for up to `navLoadFailsafeMs` meanwhile.
+    private(set) var delayedReopen = false
+    // The fresh connections answering navigates issued with no input.
+    private var navLoads: [(t: Int, slow: Bool)] = []
 
     /// - Parameters:
     ///   - makeTransport: factory for the socket (a fresh one per connect, like
@@ -131,6 +271,9 @@ public final class AzClient {
         }
         self.wsBase = scheme + "/ws?_az_path="
         self.wsUrl = scheme + "/ws?_az_path=" + Self.encodeURIComponent(path) + "&_az_reconnect=1"
+        let shown = splitTarget(path)
+        self.shownPath = shown.path
+        self.shownQs = shown.qs
         self.runOnMain = runOnMain
         self.runAfter = runAfter
         self.makeTransport = makeTransport ?? { url in
@@ -144,18 +287,19 @@ public final class AzClient {
 
     public func connect() {
         closing = false
-        stopHeartbeat()
         reconnectItem?.cancel()
         reconnectItem = nil
-        // Retire the previous socket *before* closing it, so its close
-        // notification lands on a stale generation and does not reconnect. It
-        // still has to be closed: an orphaned socket keeps its live process on
-        // the server and keeps pushing frames the UI would apply.
-        generation += 1
-        transport?.cancel()
+        delayedReopen = false
+        // Replacing a socket loses every reply it still owes (its close lands on a
+        // stale generation below, so `handleClose` will not see it).
+        loseOwedNavs()
+        retireSocket()
         let gen = generation
         status = .connecting
         mountedAt = nil
+        ended = false
+        dials += 1
+        dialCapped = nextCapped
         guard let url = URL(string: wsUrl) else { preconditionFailure("bad ws url: \(wsUrl)") }
         let transport = makeTransport(url)
         self.transport = transport
@@ -176,7 +320,35 @@ public final class AzClient {
         stopHeartbeat()
         reconnectItem?.cancel()
         reconnectItem = nil
+        delayedReopen = false
+        // Nothing runs after close(): a navigation a down socket held back goes too.
+        pendingNav = nil
         transport?.close(code: 1000)
+    }
+
+    // Retire the open socket *before* closing it, so its close notification lands
+    // on a stale generation and does not reconnect. It still has to be closed: an
+    // orphaned socket keeps its live process on the server and keeps pushing
+    // frames the UI would apply.
+    private func retireSocket() {
+        stopHeartbeat()
+        generation += 1
+        live = false
+        mountProof = false
+        transport?.cancel()
+        transport = nil
+    }
+
+    // A close loses every reply still owed, whatever happens next. The last
+    // navigate owed one becomes the pending one, whatever the close: the server
+    // answers a navigate it could not complete with a full navigate, so one still
+    // owed is not one it failed (one whose reply this client lost may run again: a
+    // navigation must be idempotent).
+    private func loseOwedNavs() {
+        if let ref = navOwed.keys.max(), let last = navOwed[ref] {
+            pendingNav = PendingNav(path: last.path, qs: last.qs, dials: dials, lost: true, acted: last.acted)
+        }
+        navOwed = [:]
     }
 
     /// Abruptly drop the socket (like a network failure) to exercise reconnect.
@@ -188,6 +360,8 @@ public final class AzClient {
 
     private func handleOpen(_ gen: Int) {
         guard gen == generation, let transport else { return }
+        live = true
+        mountProof = true
         transport.send(cachedFpsFrame())
         startHeartbeat()
     }
@@ -221,24 +395,57 @@ public final class AzClient {
             azWarn("unparseable frame; skipping")
             return
         }
-        if let ops = msg["o"]?.arrayValue {
-            // An OP_REPLACE is a mount: the reconnect's first render, or a
-            // navigate's new view.
-            if ops.contains(where: { $0.arrayValue?.first?.intValue == Op.replace }) { mountedAt = nowMs() }
-            applyOps(ops)
+        let ops = msg["o"]?.arrayValue
+        // An OP_REPLACE is a mount: the reconnect's first render, or a navigate's
+        // new view.
+        let mounted = ops?.contains(where: { $0.arrayValue?.first?.intValue == Op.replace }) ?? false
+        let ref = msg["r"]?.intValue
+        let nav = ref.flatMap { navOwed[$0] }
+        if mounted {
+            mountedAt = clockMs()
+            // A navigate reply's mount keeps its navigate's input.
+            userActed = nav?.acted == true
         }
+        var effects = msg["e"]?.arrayValue
+        if let ref, let nav {
+            // Newer wins: the reply to an older navigate than the last one sent
+            // runs no navigation it carries; its ops and other effects still apply.
+            if ref != lastNavRef { effects = effects?.filter { !isNavigation($0) } }
+            navOwed[ref] = nil
+            // A navigate's reply that put its page on screen moves the reconnect
+            // there; one that navigates again moves nothing.
+            if !navigates(msg["e"]?.arrayValue, path: nav.path, qs: nav.qs) { dialPage(nav.path, nav.qs) }
+        }
+        if let ops { applyOps(ops) }
         status = .connected
         // Handler-returned effects: dispatch the portable ones, skip web-only.
-        if let effects = msg["e"]?.arrayValue {
-            for eff in effects { runEffect(eff.arrayValue ?? [], strict: false, target: nil) }
+        inFrame = true
+        answeringNav = nav.map { !$0.acted } ?? false
+        for eff in effects ?? [] { runEffect(eff.arrayValue ?? [], strict: false, target: nil) }
+        inFrame = false
+        answeringNav = false
+        // The socket's first mount put the page on screen back: send the
+        // navigation it could not carry.
+        if mounted && mountProof {
+            mountProof = false
+            replayPendingNav()
         }
         onChange?()
+    }
+
+    /// A person acted: the UI layer calls this from a real touch or key handler
+    /// (`tap` does), as the web client listens for trusted pointer and key events.
+    /// It is what tells a person's navigate from a loop a view makes on connect.
+    public func noteUserInput() {
+        userActed = true
     }
 
     /// Fire the command read from a node's tap prop (e.g. `on_tap`), routing the
     /// event to the node's enclosing view (the root, or a stateful child).
     public func tap(_ node: Node, prop: String = "on_tap") {
         guard let cmds = node.props[prop]?.arrayValue else { return }
+        // A tap is a person's touch.
+        noteUserInput()
         for cmd in commands(cmds) { runEffect(cmd, strict: true, target: node.viewId) }
     }
 
@@ -252,32 +459,120 @@ public final class AzClient {
         send(JSONValue.array([.string(vid), .string(event), payload]).serialized)
     }
 
+    // Nothing goes out before the socket has opened: a frame handed to a socket
+    // that is still connecting has no reply coming if the handshake fails, so it
+    // is reported as dropped, like one with no socket at all.
     private func send(_ frame: String) {
-        guard let transport else { return azWarn("frame dropped: no socket: \(frame)") }
+        guard live, let transport else { return azWarn("frame dropped: no socket: \(frame)") }
         transport.send(frame)
     }
 
     /// SPA navigate: transition to a new view on the same socket (the server's
-    /// handle_navigate re-mounts and replies with OP_REPLACE).
+    /// handle_navigate re-mounts and replies with OP_REPLACE). Mirrors the browser
+    /// sending `["navigate", {path, qs}, ref]`. While the socket is down it is not
+    /// sent: it becomes the pending navigation (the last one wins), sent once the
+    /// reconnect has put the page on screen back -- once a page has mounted and no
+    /// deliberate end (1000) stopped the reconnects: otherwise nothing proves a
+    /// socket will open again, so it connects fresh to its page. After `close()`
+    /// nothing runs.
     public func navigate(_ path: String) {
-        let parts = path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
-        let p = parts[0]
-        let qs = parts.count > 1 ? parts[1] : ""
-        send(JSONValue.array([.string("navigate"), .object(["path": .string(p), "qs": .string(qs)])]).serialized)
-        // Keep the reconnect URL in sync with the navigated route, so a drop
-        // re-mounts here, not the launch path. Reconnect is a fresh mount, so only
-        // _az_path (the route) matters.
-        wsUrl = wsBase + Self.encodeURIComponent(p) + "&_az_reconnect=1"
+        // A person navigating does not wait out a bounded fresh connection, nor land
+        // on the page it was for: it connects fresh to their page at once.
+        if !inFrame && userActed && delayedReopen {
+            reload(path)
+            return
+        }
+        navigate(path, acted: userActed)
+    }
+
+    // `acted`: the view had user input when it was issued (see `userActed`).
+    private func navigate(_ path: String, acted: Bool) {
+        if closing { return }
+        let (p, qs) = splitTarget(path)
+        if !live && (root == nil || ended) {
+            reload(path)
+            return
+        }
+        if !live {
+            // One to the page on screen leaves nothing to carry: drop the pending one.
+            pendingNav = isShown(p, qs) ? nil : PendingNav(path: p, qs: qs, dials: dials, lost: false, acted: acted)
+            return
+        }
+        let ref = nextRef
+        nextRef += 1
+        send(JSONValue.array([
+            .string("navigate"), .object(["path": .string(p), "qs": .string(qs)]), .int(ref),
+        ]).serialized)
+        // It went out on the open socket: it is owed a reply, and it supersedes
+        // the pending one.
+        lastNavRef = ref
+        pendingNav = nil
+        navOwed[ref] = OwedNav(path: p, qs: qs, acted: acted)
+    }
+
+    // Send the pending navigation, unless it names the page on screen -- the one
+    // the reconnect just mounted.
+    private func replayPendingNav() {
+        guard let pending = pendingNav else { return }
+        pendingNav = nil
+        if isShown(pending.path, pending.qs) { return }
+        navigate(pending.target, acted: pending.acted)
+    }
+
+    private func isShown(_ path: String, _ qs: String) -> Bool {
+        path == shownPath && qs == shownQs
+    }
+
+    // Point the reconnect at the page on screen.
+    private func dialPage(_ path: String, _ qs: String) {
+        shownPath = path
+        shownQs = qs
+        wsUrl = Self.reconnectUrl(wsBase: wsBase, target: qs.isEmpty ? path : path + "?" + qs)
+    }
+
+    // Record a fresh connection answering a navigate issued with no input, and
+    // return how long it must wait: 0 within the bound, `navLoadFailsafeMs` past it.
+    // Internal so the logic tests can drive the clock through it.
+    func navLoadDelay() -> Int {
+        let now = clockMs()
+        let recent = navLoads.filter { now - $0.t < navLoadWindowMs }
+        let last = recent.max { $0.t < $1.t }
+        let slow = recent.count >= navLoadMax || (last.map { $0.slow && now - $0.t < navLoadQuietMs } ?? false)
+        let delay = slow ? navLoadFailsafeMs : 0
+        navLoads = recent + [(t: now + delay, slow: slow)]
+        if slow && !(last?.slow ?? false) {
+            azWarn("navigations with no user input keep connecting fresh; each now waits \(navLoadFailsafeMs) ms")
+        }
+        return delay
     }
 
     /// A `full` navigate: the server cannot serve `path` on this socket (a
     /// middleware halt, different layouts, no live route). Sending the navigate
     /// back would loop, so do what a browser's full page load does: drop this
     /// socket and connect fresh to the path, running its upgrade middlewares and
-    /// mount anew. A refused upgrade then takes the normal backoff.
+    /// mount anew. A refused upgrade then takes the normal backoff. One answering
+    /// a navigate issued with no input is bounded (`navLoadDelay`).
     func reload(_ path: String) {
-        wsUrl = Self.reconnectUrl(wsBase: wsBase, target: path)
-        connect()
+        let (p, qs) = splitTarget(path)
+        dialPage(p, qs)
+        // A fresh page: nothing the old one owed or held back carries over.
+        navOwed = [:]
+        pendingNav = nil
+        let delay = answeringNav ? navLoadDelay() : 0
+        if delay == 0 {
+            connect()
+            return
+        }
+        reconnectItem?.cancel()
+        retireSocket()
+        status = .connecting
+        delayedReopen = true
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, !self.closing else { return }
+            self.connect()
+        }
+        reconnectItem = item
+        runAfter(delay, item)
     }
 
     /// The socket URL for `target` (a path, optionally with a query), the way the
@@ -573,11 +868,10 @@ public final class AzClient {
             pushEvent(name, payload: cmd.count > 2 ? cmd[2] : .object([:]), target: target)
         case Effect.navigate:
             guard let path = effectArg(cmd) else { return }
-            if cmd.count > 2, cmd[2]["full"]?.boolValue == true {
-                reload(path)
-            } else {
-                navigate(path)
-            }
+            let full = cmd.count > 2 && cmd[2]["full"]?.boolValue == true
+            // A fragment of the page on screen has nothing to ask the server.
+            if !full && fragmentOf(path, path: shownPath, qs: shownQs) { return }
+            if full { reload(path) } else { navigate(path) }
         default: if strict { assertionFailure("unsupported command: \(cmd)") }
         }
     }
@@ -599,7 +893,8 @@ public final class AzClient {
     // MARK: - Reconnect & heartbeat (main-thread timers; only armed once connected)
 
     // Flip to DISCONNECTED and, unless we closed on purpose or it was a normal
-    // close (1000), reopen with backoff -- re-mounting via _az_reconnect=1.
+    // close (1000), reopen with backoff -- re-mounting the page on screen via
+    // _az_reconnect=1.
     //
     // Exactly one close is honored per socket: accepting it bumps the generation,
     // so any further notification carrying `gen` is dropped. A transport is free
@@ -614,12 +909,40 @@ public final class AzClient {
     private func handleClose(_ code: Int, _ gen: Int) {
         guard gen == generation else { return }
         generation += 1
+        // An attempt that never opened.
+        let failedAttempt = !live
+        live = false
+        mountProof = false
         transport = nil
         stopHeartbeat()
         status = .disconnected
+        loseOwedNavs()
         onChange?()
-        if closing || code == 1000 { return }
-        if resetsBackoff(code: code, mountedAt: mountedAt, now: nowMs()) { reconnectAttempt = 0 }
+        if closing {
+            pendingNav = nil
+            return
+        }
+        if code == 1000 {
+            // No reconnect follows a deliberate end: a pending navigation connects
+            // fresh to its page, and a later navigate does too (see `navigate`).
+            if let pending = pendingNav {
+                pendingNav = nil
+                reload(pending.target)
+            } else {
+                ended = true
+            }
+            return
+        }
+        // An attempt started after the navigation was pended failed without
+        // opening: no socket is about to carry it, so it connects fresh to its page
+        // (one a close lost only once an attempt at the backoff's cap fails, so an
+        // ordinary restart has the whole backoff to come back).
+        if failedAttempt, let pending = pendingNav, dials > pending.dials, !pending.lost || dialCapped {
+            reload(pending.target)
+            return
+        }
+        if resetsBackoff(code: code, mountedAt: mountedAt, now: clockMs()) { reconnectAttempt = 0 }
+        nextCapped = reconnectAttempt >= backoffCapAttempt
         let delay = backoffDelayMs(reconnectAttempt)
         reconnectAttempt += 1
         let item = DispatchWorkItem { [weak self] in

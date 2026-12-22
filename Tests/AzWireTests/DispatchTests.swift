@@ -354,7 +354,7 @@ final class DispatchTests: XCTestCase {
             captured?.sent.dropFirst().map { JSONValue.parse($0) },
             [
                 JSONValue.parse(##"["native_x","saved",{"id":"1"}]"##),
-                JSONValue.parse(##"["navigate",{"path":"/done","qs":"x=1"}]"##),
+                JSONValue.parse(##"["navigate",{"path":"/done","qs":"x=1"},1]"##),
             ])
     }
 

@@ -10,6 +10,8 @@ public protocol WebSocketTransport: AnyObject {
     var onClose: ((Int) -> Void)? { get set }
 
     func connect()
+    /// `AzClient` sends only between `onOpen` and `onClose`, so an implementation
+    /// need not queue frames handed to it before the handshake completes.
     func send(_ text: String)
     func close(code: Int)
     /// Abruptly drop the socket (a network failure / a missed heartbeat).

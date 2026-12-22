@@ -325,7 +325,14 @@ public final class AzClient {
         delayedReopen = false
         // Nothing runs after close(): a navigation a down socket held back goes too.
         pendingNav = nil
-        transport?.close(code: 1000)
+        navOwed = [:]
+        // Retired, so a frame the socket already queued is dropped rather than run
+        // (a full navigate in it would open a new socket). The status is set here:
+        // the retired socket's close is stale, and a bounded fresh connection
+        // waiting its delay has no socket to report one.
+        retireSocket()
+        status = .disconnected
+        onChange?()
     }
 
     // Retire the open socket *before* closing it, so its close notification lands
@@ -556,6 +563,8 @@ public final class AzClient {
     /// mount anew. A refused upgrade then takes the normal backoff. One answering
     /// a navigate issued with no input is bounded (`navLoadDelay`).
     func reload(_ path: String) {
+        // After close() nothing runs: a full navigate a tap still fires opens nothing.
+        if closing { return }
         let (p, qs) = splitTarget(path)
         dialPage(p, qs)
         // A fresh page: nothing the old one owed or held back carries over.
@@ -930,10 +939,6 @@ public final class AzClient {
         status = .disconnected
         loseOwedNavs()
         onChange?()
-        if closing {
-            pendingNav = nil
-            return
-        }
         if code == 1000 {
             // No reconnect follows a deliberate end: a pending navigation connects
             // fresh to its page, and a later navigate does too (see `navigate`).

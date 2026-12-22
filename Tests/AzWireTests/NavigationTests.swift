@@ -496,6 +496,53 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(h.currentUrl.hasSuffix("_az_path=%2Fa&_az_reconnect=1"), h.currentUrl)
     }
 
+    // A bounded fresh connection waiting its delay has no socket to report a
+    // close, so close() itself leaves it disconnected.
+    func testCloseWhileABoundedFreshConnectionWaitsDisconnects() {
+        let h = connected()
+        for _ in 0..<navLoadMax { noInputFullNavigate(h) }
+        XCTAssertFalse(noInputFullNavigate(h))
+        var changes = 0
+        h.client.onChange = { changes += 1 }
+
+        h.client.close()
+
+        XCTAssertEqual(h.client.status, .disconnected)
+        XCTAssertEqual(changes, 1)
+        XCTAssertFalse(h.client.delayedReopen)
+        XCTAssertTrue(h.liveReconnects.isEmpty)
+    }
+
+    // A real transport reports its close later: a frame it queued meanwhile must
+    // not run, nor reopen a socket, after close().
+    func testAFrameQueuedBeforeCloseOpensNoSocket() {
+        let h = connected()
+        let socket = h.current
+        let reportClose = socket.onClose
+        socket.onClose = nil
+
+        h.client.close()
+        socket.simulateText(##"{"e":[[0,"saved"],[10,"/a",{"full":true}]]}"##)
+        reportClose?(1000)
+
+        XCTAssertEqual(socket.closedWith, 1000)
+        XCTAssertFalse(socket.sent.contains { $0.contains("saved") }, "the frame did not run")
+        XCTAssertEqual(h.socketCount, 1)
+        XCTAssertEqual(h.client.status, .disconnected)
+        XCTAssertEqual(h.client.shownPath, "/native/counter")
+    }
+
+    // Nor does a full navigate a tap still fires on the view left on screen.
+    func testAFullNavigateAfterCloseOpensNoSocket() {
+        let h = connected()
+        h.client.close()
+
+        h.client.reload("/a")
+
+        XCTAssertEqual(h.socketCount, 1)
+        XCTAssertEqual(h.client.status, .disconnected)
+    }
+
     func testFreshConnectionsAnsweringAPersonsNavigateAreNotBounded() {
         let h = connected()
         for i in 0...(navLoadMax + 2) {

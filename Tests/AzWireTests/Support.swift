@@ -8,16 +8,21 @@ final class MockTransport: WebSocketTransport {
     var onText: ((String) -> Void)?
     var onClose: ((Int) -> Void)?
     private(set) var sent: [String] = []
-    /// Whether the client dropped this socket -- the assertion that a replaced
-    /// socket is actually closed rather than left open and orphaned.
-    private(set) var cancelled = false
+    /// The code the client closed this socket with (1006 for a `cancel`), nil while
+    /// open -- the assertion that a replaced socket is actually closed rather than
+    /// left open and orphaned.
+    private(set) var closedWith: Int?
 
     func connect() {}
     func send(_ text: String) { sent.append(text) }
-    func close(code: Int) { onClose?(code) }
+
+    func close(code: Int) {
+        closedWith = code
+        onClose?(code)
+    }
 
     func cancel() {
-        cancelled = true
+        closedWith = 1006
         onClose?(1006)
     }
 

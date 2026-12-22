@@ -4,12 +4,14 @@
 #     renderer compiles to an empty module there and is exercised below.
 #   - simulator-e2e (macOS): builds arizona's e2e test server from an arizona
 #     checkout, checks this client's wire codes against that checkout's headers,
-#     and drives the /native examples on an iOS Simulator, which reaches the host
+#     and drives the /json examples on an iOS Simulator, which reaches the host
 #     server on localhost directly.
 #
-# The arizona it runs against is pinned in `.arizona-version` (a release tag),
-# so an arizona change never breaks this repo's CI on its own: moving to a newer
-# arizona is a PR here that bumps the pin, and this CI is what checks it.
+# The arizona it runs against is pinned in `.arizona-version`: an arizona
+# release tag, or `main` between releases. A tag means an arizona change never
+# breaks this repo's CI on its own: moving to a newer arizona is a PR here that
+# bumps the pin, and this CI is what checks it. `main` follows arizona as it
+# lands, until the pin moves to the next release tag.
 name: CI
 
 "on":

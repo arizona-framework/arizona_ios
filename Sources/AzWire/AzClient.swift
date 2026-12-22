@@ -270,7 +270,7 @@ public final class AzClient {
             scheme = baseUrl
         }
         self.wsBase = scheme + "/ws?_az_path="
-        self.wsUrl = scheme + "/ws?_az_path=" + Self.encodeURIComponent(path) + "&_az_reconnect=1"
+        self.wsUrl = Self.reconnectUrl(wsBase: scheme + "/ws?_az_path=", target: path)
         let shown = splitTarget(path)
         self.shownPath = shown.path
         self.shownQs = shown.qs
@@ -577,10 +577,19 @@ public final class AzClient {
 
     /// The socket URL for `target` (a path, optionally with a query), the way the
     /// browser connect carries it: the route in `_az_path`, the query as plain params.
+    /// The query is kept as written, so it is re-encoded pair by pair (as the
+    /// reference client's `URLSearchParams` does): appended raw, a character a URL
+    /// cannot hold (`q=a b`, a `#`) makes `URL(string:)` re-encode the whole string,
+    /// `_az_path` included, or fail outright.
     static func reconnectUrl(wsBase: String, target: String) -> String {
-        let parts = target.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
-        let qs = parts.count > 1 ? parts[1] : ""
-        return wsBase + encodeURIComponent(parts[0]) + (qs.isEmpty ? "" : "&" + qs) + "&_az_reconnect=1"
+        let (path, qs) = splitTarget(target)
+        var url = wsBase + encodeURIComponent(path)
+        for pair in qs.split(separator: "&") {
+            let kv = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            let value = kv.count > 1 ? kv[1] : ""
+            url += "&" + encodeURIComponent(formDecode(kv[0])) + "=" + encodeURIComponent(formDecode(value))
+        }
+        return url + "&_az_reconnect=1"
     }
 
     // MARK: - Op application
@@ -988,6 +997,37 @@ public final class AzClient {
         let allowed = CharacterSet(
             charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")
         return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
+    }
+}
+
+/// Decode one form-urlencoded key or value the way `URLSearchParams` does: `+` is
+/// a space, a `%` and two hex digits a byte, any other `%` itself (`100%` stays),
+/// and bytes that are not UTF-8 read as U+FFFD.
+func formDecode(_ s: Substring) -> String {
+    let u = Array(s.utf8)
+    var bytes: [UInt8] = []
+    var i = 0
+    while i < u.count {
+        if u[i] == UInt8(ascii: "+") {
+            bytes.append(0x20)
+            i += 1
+        } else if u[i] == UInt8(ascii: "%"), i + 2 < u.count, let hi = hexValue(u[i + 1]), let lo = hexValue(u[i + 2]) {
+            bytes.append(hi << 4 | lo)
+            i += 3
+        } else {
+            bytes.append(u[i])
+            i += 1
+        }
+    }
+    return String(decoding: bytes, as: UTF8.self)
+}
+
+private func hexValue(_ b: UInt8) -> UInt8? {
+    switch b {
+    case UInt8(ascii: "0")...UInt8(ascii: "9"): return b - UInt8(ascii: "0")
+    case UInt8(ascii: "a")...UInt8(ascii: "f"): return b - UInt8(ascii: "a") + 10
+    case UInt8(ascii: "A")...UInt8(ascii: "F"): return b - UInt8(ascii: "A") + 10
+    default: return nil
     }
 }
 

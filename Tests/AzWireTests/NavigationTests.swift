@@ -22,12 +22,12 @@ final class NavigationTests: XCTestCase {
         let client: AzClient
         let rec: Recorder
 
-        init() {
+        init(path: String = "/native/counter") {
             let rec = Recorder()
             self.rec = rec
             client = AzClient(
                 baseUrl: "http://localhost:4040",
-                path: "/native/counter",
+                path: path,
                 makeTransport: { url in
                     rec.urls.append(url)
                     let socket = MockTransport()
@@ -149,6 +149,44 @@ final class NavigationTests: XCTestCase {
         h.runReconnects()
 
         XCTAssertTrue(h.currentUrl.hasSuffix("_az_path=%2Fnext&a=1&_az_reconnect=1"), h.currentUrl)
+    }
+
+    // The page on screen keeps its query as written, so the reconnect re-encodes
+    // it pair by pair. Appended raw, a character a URL cannot hold made the whole
+    // URL re-encode (`_az_path=%252Fs`) or fail to parse, and a `#` cut the rest
+    // off as a fragment. Each expected query decodes to the pairs the reference
+    // client's `URLSearchParams` dials (which writes a space as `+`).
+    func testTheReconnectReEncodesTheQueryOfThePageOnScreen() {
+        let cases = [
+            ("/s?q=a b", "q=a%20b"),
+            ("/s?q=José", "q=Jos%C3%A9"),
+            ("/s?r=100%", "r=100%25"),
+            ("/s?q=a+b&x", "q=a%20b&x="),
+            ("/s?q=1#sec", "q=1%23sec"),
+            ("/s?p=|\"{}", "p=%7C%22%7B%7D"),
+            ("/s?a=%zz%41", "a=%25zzA"),
+        ]
+        for (target, query) in cases {
+            let h = connected()
+            h.client.navigate(target)
+            h.current.simulateText(mount(ref: 1))
+            h.current.simulateClose(1006)
+            h.runReconnects()
+
+            XCTAssertEqual(h.currentUrl, "ws://localhost:4040/ws?_az_path=%2Fs&\(query)&_az_reconnect=1", target)
+            let azPath = URLComponents(string: h.currentUrl)?.queryItems?.first { $0.name == "_az_path" }?.value
+            XCTAssertEqual(azPath, "/s", target)
+        }
+    }
+
+    // The launch path is a page too: its query rides as plain params, not in
+    // `_az_path`, where the server would read it as part of the route.
+    func testTheLaunchPathsQueryRidesAsParams() {
+        let h = Harness(path: "/native/b?q=1#sec")
+
+        h.client.connect()
+
+        XCTAssertEqual(h.currentUrl, "ws://localhost:4040/ws?_az_path=%2Fnative%2Fb&q=1%23sec&_az_reconnect=1")
     }
 
     // A reply that navigates again (a halt redirect) did not put its page on

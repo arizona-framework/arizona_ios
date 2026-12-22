@@ -45,7 +45,10 @@ struct ContentView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button("\u{2630} Menu") { client.navigate("/native/menu") }
+            Button("\u{2630} Menu") {
+                client.noteUserInput()
+                client.navigate("/native/menu")
+            }
             content
             if showDebugToolbar {
                 DebugToolbar(client: client)

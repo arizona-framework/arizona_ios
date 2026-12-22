@@ -291,6 +291,22 @@ final class NavigationTests: XCTestCase {
         XCTAssertEqual(navFrames(h.current), [navFrame("/b", "", 1)])
     }
 
+    // A navigate to the page on screen, owed when the socket closed, is pending;
+    // the reconnect mounts that very page, so there is nothing left to send.
+    func testAPendingNavigateNamingThePageOnScreenIsDroppedAtTheResync() {
+        let h = connected()
+        h.client.navigate("/native/counter")
+        XCTAssertEqual(navFrames(h.current), [navFrame("/native/counter", "", 1)])
+
+        h.current.simulateClose(1006)
+        XCTAssertEqual(h.client.pendingNav?.target, "/native/counter")
+        h.runReconnects()
+        openAndMount(h)
+
+        XCTAssertEqual(navFrames(h.current), [])
+        XCTAssertNil(h.client.pendingNav)
+    }
+
     func testAPendingNavigationIsDroppedOnClose() {
         let h = connected()
         h.current.simulateClose(1006)

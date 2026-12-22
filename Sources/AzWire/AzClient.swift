@@ -85,13 +85,15 @@ func fragmentOf(_ url: String, path: String, qs: String) -> Bool {
     guard let hash = url.firstIndex(of: "#") else { return false }
     let ref = String(url[..<hash])
     if ref.isEmpty { return true }
-    let pageQuery: String? = qs.isEmpty ? nil : qs
-    guard let base = URL(string: "http://page" + path + (qs.isEmpty ? "" : "?" + qs)),
-          let resolved = URL(string: ref, relativeTo: base)?.absoluteURL,
+    // Both sides escaped alike, so a raw `/café` and its `/caf%C3%A9` compare equal.
+    let pageUrl = "http://page" + encodeKeepingEscapes(path) + (qs.isEmpty ? "" : "?" + encodeKeepingEscapes(qs))
+    guard let base = URL(string: pageUrl),
+          let resolved = URL(string: encodeKeepingEscapes(ref), relativeTo: base)?.absoluteURL,
+          let page = URLComponents(url: base.standardized, resolvingAgainstBaseURL: false),
           let comps = URLComponents(url: resolved, resolvingAgainstBaseURL: true)
     else { return false }
-    let resolvedPath = comps.percentEncodedPath.isEmpty ? "/" : comps.percentEncodedPath
-    return resolvedPath == path && comps.percentEncodedQuery == pageQuery
+    func pathOf(_ c: URLComponents) -> String { c.percentEncodedPath.isEmpty ? "/" : c.percentEncodedPath }
+    return pathOf(comps) == pathOf(page) && comps.percentEncodedQuery == page.percentEncodedQuery
 }
 
 // Heartbeat (mirror assets/js/arizona-worker.js): ping "0" every 30s, pong "1";
@@ -1030,6 +1032,29 @@ private func hexValue(_ b: UInt8) -> UInt8? {
     default: return nil
     }
 }
+
+/// Percent-encode what a URL cannot hold, keeping an existing `%XX` escape, so a
+/// path or query written with raw characters (`/café`, `q=a b`, `100%`) parses,
+/// and compares as its escaped form does, as a browser's URL parser would.
+func encodeKeepingEscapes(_ s: String) -> String {
+    let u = Array(s.utf8)
+    var out = ""
+    var i = 0
+    while i < u.count {
+        let b = u[i]
+        if b == UInt8(ascii: "%"), i + 2 < u.count, hexValue(u[i + 1]) != nil, hexValue(u[i + 2]) != nil {
+            out += "%"
+        } else if b < 0x80, urlChars.contains(Unicode.Scalar(b)) {
+            out.unicodeScalars.append(Unicode.Scalar(b))
+        } else {
+            out += String(format: "%%%02X", b)
+        }
+        i += 1
+    }
+    return out
+}
+
+private let urlChars = CharacterSet.urlQueryAllowed
 
 /// A command value holds one command (`[0, "inc"]`) or a list of them
 /// (`[[0, "inc"], [10, "/n"]]`), told apart by the first element exactly as the

@@ -452,6 +452,17 @@ final class NavigationTests: XCTestCase {
         XCTAssertFalse(fragmentOf("/p#a", path: "/p", qs: "q=1"), "another query")
         XCTAssertFalse(fragmentOf("/p?#a", path: "/p", qs: ""), "an empty query is still a query")
         XCTAssertFalse(fragmentOf("/q#a", path: "/p", qs: ""), "another path")
+        XCTAssertTrue(fragmentOf("/a/../p#x", path: "/p", qs: ""), "dot segments resolve")
+        XCTAssertTrue(fragmentOf("?q=1#x", path: "/a", qs: "q=1"), "a query-only reference keeps the path")
+        XCTAssertTrue(fragmentOf("#x", path: "/a b", qs: ""))
+        // A page or reference written with what a URL escapes compares escaped.
+        XCTAssertTrue(fragmentOf("/café#x", path: "/café", qs: ""))
+        XCTAssertTrue(fragmentOf("/caf%C3%A9#x", path: "/café", qs: ""))
+        XCTAssertTrue(fragmentOf("/a b#x", path: "/a b", qs: ""))
+        XCTAssertTrue(fragmentOf("/p?q=a b#x", path: "/p", qs: "q=a b"))
+        XCTAssertTrue(fragmentOf("/p?q=a%20b#x", path: "/p", qs: "q=a b"))
+        XCTAssertTrue(fragmentOf("/p?q=100%#x", path: "/p", qs: "q=100%"))
+        XCTAssertFalse(fragmentOf("/café#x", path: "/cafe", qs: ""))
     }
 
     // MARK: - Bounding fresh connections no person asked for (R11)

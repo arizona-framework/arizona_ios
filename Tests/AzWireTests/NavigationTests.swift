@@ -319,6 +319,29 @@ final class NavigationTests: XCTestCase {
         XCTAssertEqual(h.socketCount, 1)
     }
 
+    // A navigate still owed its reply at close() is gone with the socket: the
+    // next connect neither sends it nor makes it pending when that socket drops.
+    func testANavigateOwedAtCloseIsNotCarriedToTheNextConnect() {
+        let h = connected()
+        h.client.navigate("/b")
+        XCTAssertEqual(Set(h.client.navOwed.keys), [1])
+
+        h.client.close()
+        h.client.connect()
+        openAndMount(h)
+
+        XCTAssertEqual(navFrames(h.current), [])
+        XCTAssertNil(h.client.pendingNav)
+        XCTAssertEqual(h.client.status, .connected)
+
+        h.current.simulateClose(1006)
+        XCTAssertEqual(h.liveReconnects.count, 1, "the drop schedules a reconnect")
+        XCTAssertNil(h.client.pendingNav, "nothing owed becomes pending")
+        h.runReconnects()
+        openAndMount(h)
+        XCTAssertEqual(navFrames(h.current), [])
+    }
+
     // MARK: - Connecting fresh (R7)
 
     func testANavigateBeforeAnySocketConnectsFreshToItsPage() {

@@ -12,9 +12,11 @@ The wire protocol is defined by arizona's `include/arizona_wire.hrl` and
 them. The client contract is in arizona's
 [`docs/native.md`](https://github.com/arizona-framework/arizona/blob/main/docs/native.md).
 
-It is built and tested against the arizona release pinned in `.arizona-version`, so an
-arizona change never breaks it on its own: moving to a newer arizona is a PR here that
-bumps the pin (Renovate opens one per arizona release), and CI checks it.
+It is built and tested against the arizona ref pinned in `.arizona-version`: an arizona
+release tag, or `main` between releases. A tag means an arizona change never breaks it
+on its own: moving to a newer arizona is a PR here that bumps the pin (Renovate opens
+one per arizona release), and CI checks it. `main` follows arizona as it lands, until
+the pin moves to the next release tag.
 
 ## Layout
 

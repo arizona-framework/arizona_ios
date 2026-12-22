@@ -331,13 +331,14 @@ public final class AzClient {
     // Retire the open socket *before* closing it, so its close notification lands
     // on a stale generation and does not reconnect. It still has to be closed: an
     // orphaned socket keeps its live process on the server and keeps pushing
-    // frames the UI would apply.
+    // frames the UI would apply. A deliberate end (1000), as the reference client
+    // closes the socket it replaces.
     private func retireSocket() {
         stopHeartbeat()
         generation += 1
         live = false
         mountProof = false
-        transport?.cancel()
+        transport?.close(code: 1000)
         transport = nil
     }
 

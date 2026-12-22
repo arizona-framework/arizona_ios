@@ -156,7 +156,7 @@ final class ReconnectTests: XCTestCase {
         old.simulateText("{\"e\":[[10,\"/gated?tab=b\",{\"full\":true}]]}")
 
         XCTAssertFalse(old.sent.contains { $0.contains("\"navigate\"") }, "no navigate frame sent back")
-        XCTAssertTrue(old.cancelled, "the old socket is dropped")
+        XCTAssertEqual(old.closedWith, 1000, "the old socket is dropped")
         XCTAssertEqual(h.socketCount, 2)
         XCTAssertTrue(h.currentUrl.contains("_az_path=%2Fgated&tab=b&"), h.currentUrl)
         XCTAssertTrue(h.liveReconnects.isEmpty, "the retired socket schedules no reconnect")
@@ -221,7 +221,7 @@ final class ReconnectTests: XCTestCase {
         h.current.simulateOpen()
         h.current.simulateText(mountFrame(count: "0"))
 
-        XCTAssertTrue(first.cancelled, "the replaced socket must be closed")
+        XCTAssertEqual(first.closedWith, 1000, "the replaced socket must be closed")
         XCTAssertTrue(h.liveReconnects.isEmpty, "closing the replaced socket must not reconnect")
 
         first.simulateText(mountFrame(count: "5"))

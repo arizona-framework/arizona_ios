@@ -321,7 +321,7 @@ final class NavigationTests: XCTestCase {
 
         h.client.navigate("/a")
 
-        XCTAssertTrue(first.cancelled)
+        XCTAssertEqual(first.closedWith, 1000)
         XCTAssertEqual(h.socketCount, 2)
         XCTAssertTrue(h.currentUrl.hasSuffix("_az_path=%2Fa&_az_reconnect=1"), h.currentUrl)
     }

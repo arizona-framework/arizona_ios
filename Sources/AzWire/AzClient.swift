@@ -81,12 +81,17 @@ func navigates(_ effects: [JSONValue]?, path: String, qs: String) -> Bool {
 /// the page is the base its URLs resolve against. Whether it carries a fragment at
 /// all is read off the `#` itself, so a bare trailing `#` counts, as in the
 /// reference client.
+///
+/// Where it differs from the reference client's JS `URL`: Foundation's parser
+/// escapes a raw `|`, `[`, `]`, a lone `%`, and in a query `^`, `\`, `` ` ``, `{`
+/// and `}`, all of which a WHATWG parser keeps as written, so their raw and
+/// escaped forms compare equal here, where in JS they differ.
 func fragmentOf(_ url: String, path: String, qs: String) -> Bool {
     guard let hash = url.firstIndex(of: "#") else { return false }
     let ref = String(url[..<hash])
     if ref.isEmpty { return true }
     // Both sides escaped alike, so a raw `/café` and its `/caf%C3%A9` compare equal.
-    let pageUrl = "http://page" + encodeKeepingEscapes(path) + (qs.isEmpty ? "" : "?" + encodeKeepingEscapes(qs))
+    let pageUrl = "http://page" + encodeKeepingEscapes(qs.isEmpty ? path : path + "?" + qs)
     guard let base = URL(string: pageUrl),
           let resolved = URL(string: encodeKeepingEscapes(ref), relativeTo: base)?.absoluteURL,
           let page = URLComponents(url: base.standardized, resolvingAgainstBaseURL: false),
@@ -1039,28 +1044,41 @@ private func hexValue(_ b: UInt8) -> UInt8? {
     }
 }
 
-/// Percent-encode what a URL cannot hold, keeping an existing `%XX` escape, so a
-/// path or query written with raw characters (`/café`, `q=a b`, `100%`) parses,
-/// and compares as its escaped form does, as a browser's URL parser would.
+/// Percent-encode a page or reference as a WHATWG URL parser does an http URL,
+/// keeping an existing `%XX` escape, so a path or query written with raw
+/// characters (`/café`, `q=a b`, `q='`) parses, and compares as its escaped form
+/// does. Tab, CR and LF are dropped and a `\` in the path reads as `/`, as that
+/// parser does.
 func encodeKeepingEscapes(_ s: String) -> String {
-    let u = Array(s.utf8)
+    let u = Array(s.utf8).filter { !strippedChars.contains($0) }
     var out = ""
+    var inQuery = false
     var i = 0
     while i < u.count {
         let b = u[i]
-        if b == UInt8(ascii: "%"), i + 2 < u.count, hexValue(u[i + 1]) != nil, hexValue(u[i + 2]) != nil {
+        if b == UInt8(ascii: "?"), !inQuery {
+            inQuery = true
+            out += "?"
+        } else if b == UInt8(ascii: "\\"), !inQuery {
+            out += "/"
+        } else if b == UInt8(ascii: "%"), i + 2 < u.count, hexValue(u[i + 1]) != nil, hexValue(u[i + 2]) != nil {
             out += "%"
-        } else if b < 0x80, urlChars.contains(Unicode.Scalar(b)) {
-            out.unicodeScalars.append(Unicode.Scalar(b))
-        } else {
+        } else if b < 0x20 || b > 0x7E || (inQuery ? queryEscaped : pathEscaped).contains(b) {
             out += String(format: "%%%02X", b)
+        } else {
+            out.unicodeScalars.append(Unicode.Scalar(b))
         }
         i += 1
     }
     return out
 }
 
-private let urlChars = CharacterSet.urlQueryAllowed
+// The WHATWG path and (special) query percent-encode sets, beside the C0
+// controls and non-ASCII bytes every set holds.
+private let pathEscaped = Set(##" "#<>?^`{}"##.utf8)
+private let queryEscaped = Set(##" "#<>'"##.utf8)
+// Removed from anywhere in a URL by a WHATWG parser.
+private let strippedChars = Set("\t\r\n".utf8)
 
 /// A command value holds one command (`[0, "inc"]`) or a list of them
 /// (`[[0, "inc"], [10, "/n"]]`), told apart by the first element exactly as the

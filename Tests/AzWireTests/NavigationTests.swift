@@ -479,6 +479,15 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(fragmentOf("/p?q=a%20b#x", path: "/p", qs: "q=a b"))
         XCTAssertTrue(fragmentOf("/p?q=100%#x", path: "/p", qs: "q=100%"))
         XCTAssertFalse(fragmentOf("/café#x", path: "/cafe", qs: ""))
+        // Escaped by the WHATWG sets: `'` in a query, not in a path.
+        XCTAssertTrue(fragmentOf("?q=%27#x", path: "/p", qs: "q='"))
+        XCTAssertTrue(fragmentOf("/p?q='#x", path: "/p", qs: "q=%27"))
+        XCTAssertFalse(fragmentOf("/a%27b#x", path: "/a'b", qs: ""))
+        // A `\` in the path reads as `/`; tab, CR and LF are dropped.
+        XCTAssertTrue(fragmentOf("/a\\b#x", path: "/a/b", qs: ""))
+        XCTAssertTrue(fragmentOf("/a/b#x", path: "/a\\b", qs: ""))
+        XCTAssertTrue(fragmentOf("/p\t#x", path: "/p", qs: ""))
+        XCTAssertTrue(fragmentOf("/p#x", path: "/p\r\n", qs: ""))
     }
 
     // MARK: - Bounding fresh connections no person asked for (R11)

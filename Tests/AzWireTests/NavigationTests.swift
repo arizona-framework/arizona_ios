@@ -53,7 +53,7 @@ final class NavigationTests: XCTestCase {
         }
     }
 
-    private let counterUrl = "_az_path=%2Fjson%2Fcounter&_az_reconnect=1"
+    private let counterUrl = "_az_reconnect=1&_az_path=%2Fjson%2Fcounter"
 
     private func mount(ref: Int? = nil, effects: String? = nil) -> String {
         var frame = "{\"o\":[[8,\"json_counter\",\(counterFrame)]]"
@@ -148,7 +148,7 @@ final class NavigationTests: XCTestCase {
         h.current.simulateClose(1006)
         h.runReconnects()
 
-        XCTAssertTrue(h.currentUrl.hasSuffix("_az_path=%2Fnext&a=1&_az_reconnect=1"), h.currentUrl)
+        XCTAssertTrue(h.currentUrl.hasSuffix("_az_reconnect=1&_az_path=%2Fnext&a=1"), h.currentUrl)
     }
 
     // The page on screen keeps its query as written, so the reconnect re-encodes
@@ -173,7 +173,7 @@ final class NavigationTests: XCTestCase {
             h.current.simulateClose(1006)
             h.runReconnects()
 
-            XCTAssertEqual(h.currentUrl, "ws://localhost:4040/ws?_az_path=%2Fs&\(query)&_az_reconnect=1", target)
+            XCTAssertEqual(h.currentUrl, "ws://localhost:4040/ws?_az_reconnect=1&_az_path=%2Fs&\(query)", target)
             let azPath = URLComponents(string: h.currentUrl)?.queryItems?.first { $0.name == "_az_path" }?.value
             XCTAssertEqual(azPath, "/s", target)
         }
@@ -186,7 +186,20 @@ final class NavigationTests: XCTestCase {
 
         h.client.connect()
 
-        XCTAssertEqual(h.currentUrl, "ws://localhost:4040/ws?_az_path=%2Fjson%2Fb&q=1%23sec&_az_reconnect=1")
+        XCTAssertEqual(h.currentUrl, "ws://localhost:4040/ws?_az_reconnect=1&_az_path=%2Fjson%2Fb&q=1%23sec")
+    }
+
+    // The framework keys lead, so a page query naming one cannot override them
+    // (the server reads a key's first value); the page's own pairs ride as
+    // written after them, as the reference client dials.
+    func testTheFrameworkKeysLeadThePagesQuery() {
+        let h = Harness(path: "/p?_az_reconnect=0&_az_path=/other&x=1")
+
+        h.client.connect()
+
+        XCTAssertEqual(
+            h.currentUrl,
+            "ws://localhost:4040/ws?_az_reconnect=1&_az_path=%2Fp&_az_reconnect=0&_az_path=%2Fother&x=1")
     }
 
     // A reply that navigates again (a halt redirect) did not put its page on
@@ -212,7 +225,7 @@ final class NavigationTests: XCTestCase {
         h.current.simulateText(reply(ref: 1, effects: ##"[[10,"/gated",{"full":true}]]"##))
 
         XCTAssertEqual(h.socketCount, 2)
-        XCTAssertTrue(h.currentUrl.hasSuffix("_az_path=%2Fgated&_az_reconnect=1"), h.currentUrl)
+        XCTAssertTrue(h.currentUrl.hasSuffix("_az_reconnect=1&_az_path=%2Fgated"), h.currentUrl)
     }
 
     // A navigate naming only a fragment of the reply's own page asks nothing of
@@ -374,7 +387,7 @@ final class NavigationTests: XCTestCase {
         h.client.navigate("/json/menu?tab=b")
 
         XCTAssertEqual(h.socketCount, 1)
-        XCTAssertTrue(h.currentUrl.hasSuffix("_az_path=%2Fjson%2Fmenu&tab=b&_az_reconnect=1"), h.currentUrl)
+        XCTAssertTrue(h.currentUrl.hasSuffix("_az_reconnect=1&_az_path=%2Fjson%2Fmenu&tab=b"), h.currentUrl)
     }
 
     func testANavigateBeforeTheFirstMountConnectsFreshToItsPage() {
@@ -386,7 +399,7 @@ final class NavigationTests: XCTestCase {
 
         XCTAssertEqual(first.closedWith, 1000)
         XCTAssertEqual(h.socketCount, 2)
-        XCTAssertTrue(h.currentUrl.hasSuffix("_az_path=%2Fa&_az_reconnect=1"), h.currentUrl)
+        XCTAssertTrue(h.currentUrl.hasSuffix("_az_reconnect=1&_az_path=%2Fa"), h.currentUrl)
     }
 
     func testAPendingNavigateConnectsFreshAfterA1000Close() {
@@ -397,7 +410,7 @@ final class NavigationTests: XCTestCase {
 
         XCTAssertTrue(h.liveReconnects.isEmpty, "no reconnect follows a 1000")
         XCTAssertEqual(h.socketCount, 2)
-        XCTAssertTrue(h.currentUrl.hasSuffix("_az_path=%2Fa&_az_reconnect=1"), h.currentUrl)
+        XCTAssertTrue(h.currentUrl.hasSuffix("_az_reconnect=1&_az_path=%2Fa"), h.currentUrl)
     }
 
     func testANavigateAfterA1000CloseConnectsFresh() {
@@ -408,7 +421,7 @@ final class NavigationTests: XCTestCase {
         h.client.navigate("/b")
 
         XCTAssertEqual(h.socketCount, 2)
-        XCTAssertTrue(h.currentUrl.hasSuffix("_az_path=%2Fb&_az_reconnect=1"), h.currentUrl)
+        XCTAssertTrue(h.currentUrl.hasSuffix("_az_reconnect=1&_az_path=%2Fb"), h.currentUrl)
     }
 
     // An attempt started after the pend that fails without opening: no socket is
@@ -423,7 +436,7 @@ final class NavigationTests: XCTestCase {
         h.current.simulateClose(1006) // never opened
 
         XCTAssertEqual(h.socketCount, 3)
-        XCTAssertTrue(h.currentUrl.hasSuffix("_az_path=%2Fa&_az_reconnect=1"), h.currentUrl)
+        XCTAssertTrue(h.currentUrl.hasSuffix("_az_reconnect=1&_az_path=%2Fa"), h.currentUrl)
         XCTAssertTrue(h.liveReconnects.isEmpty)
     }
 
@@ -441,7 +454,7 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(h.currentUrl.hasSuffix(counterUrl), h.currentUrl)
 
         h.current.simulateClose(1006)
-        XCTAssertTrue(h.currentUrl.hasSuffix("_az_path=%2Fa&_az_reconnect=1"), h.currentUrl)
+        XCTAssertTrue(h.currentUrl.hasSuffix("_az_reconnect=1&_az_path=%2Fa"), h.currentUrl)
     }
 
     // One a close lost connects fresh only once an attempt at the backoff's cap
@@ -460,7 +473,7 @@ final class NavigationTests: XCTestCase {
         }
 
         XCTAssertEqual(h.socketCount, 6)
-        XCTAssertTrue(h.currentUrl.hasSuffix("_az_path=%2Fa&_az_reconnect=1"), h.currentUrl)
+        XCTAssertTrue(h.currentUrl.hasSuffix("_az_reconnect=1&_az_path=%2Fa"), h.currentUrl)
     }
 
     // MARK: - Newer wins (R8)
@@ -565,7 +578,7 @@ final class NavigationTests: XCTestCase {
 
         h.runReconnects()
         XCTAssertFalse(h.client.delayedReopen)
-        XCTAssertTrue(h.currentUrl.hasSuffix("_az_path=%2Fa&_az_reconnect=1"), h.currentUrl)
+        XCTAssertTrue(h.currentUrl.hasSuffix("_az_reconnect=1&_az_path=%2Fa"), h.currentUrl)
     }
 
     // A bounded fresh connection waiting its delay has no socket to report a
@@ -638,7 +651,7 @@ final class NavigationTests: XCTestCase {
         h.client.navigate("/mine")
 
         XCTAssertEqual(h.socketCount, count + 1)
-        XCTAssertTrue(h.currentUrl.hasSuffix("_az_path=%2Fmine&_az_reconnect=1"), h.currentUrl)
+        XCTAssertTrue(h.currentUrl.hasSuffix("_az_reconnect=1&_az_path=%2Fmine"), h.currentUrl)
         XCTAssertFalse(h.client.delayedReopen)
         XCTAssertTrue(h.liveReconnects.isEmpty, "the delayed connection is cancelled")
     }

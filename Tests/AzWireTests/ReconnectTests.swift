@@ -158,7 +158,7 @@ final class ReconnectTests: XCTestCase {
         XCTAssertFalse(old.sent.contains { $0.contains("\"navigate\"") }, "no navigate frame sent back")
         XCTAssertEqual(old.closedWith, 1000, "the old socket is dropped")
         XCTAssertEqual(h.socketCount, 2)
-        XCTAssertTrue(h.currentUrl.contains("_az_path=%2Fgated&tab=b&"), h.currentUrl)
+        XCTAssertTrue(h.currentUrl.hasSuffix("_az_reconnect=1&_az_path=%2Fgated&tab=b"), h.currentUrl)
         XCTAssertTrue(h.liveReconnects.isEmpty, "the retired socket schedules no reconnect")
     }
 

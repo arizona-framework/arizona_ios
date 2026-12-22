@@ -276,8 +276,8 @@ public final class AzClient {
         } else {
             scheme = baseUrl
         }
-        self.wsBase = scheme + "/ws?_az_path="
-        self.wsUrl = Self.reconnectUrl(wsBase: scheme + "/ws?_az_path=", target: path)
+        self.wsBase = scheme + "/ws"
+        self.wsUrl = Self.reconnectUrl(wsBase: scheme + "/ws", target: path)
         let shown = splitTarget(path)
         self.shownPath = shown.path
         self.shownQs = shown.qs
@@ -597,16 +597,18 @@ public final class AzClient {
     /// The query is kept as written, so it is re-encoded pair by pair (as the
     /// reference client's `URLSearchParams` does): appended raw, a character a URL
     /// cannot hold (`q=a b`, a `#`) makes `URL(string:)` re-encode the whole string,
-    /// `_az_path` included, or fail outright.
+    /// `_az_path` included, or fail outright. The framework keys come first: the
+    /// server reads a key's first value, so a page query carrying `_az_reconnect`
+    /// or `_az_path` cannot override them.
     static func reconnectUrl(wsBase: String, target: String) -> String {
         let (path, qs) = splitTarget(target)
-        var url = wsBase + encodeURIComponent(path)
+        var url = wsBase + "?_az_reconnect=1&_az_path=" + encodeURIComponent(path)
         for pair in qs.split(separator: "&") {
             let kv = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
             let value = kv.count > 1 ? kv[1] : ""
             url += "&" + encodeURIComponent(formDecode(kv[0])) + "=" + encodeURIComponent(formDecode(value))
         }
-        return url + "&_az_reconnect=1"
+        return url
     }
 
     // MARK: - Op application

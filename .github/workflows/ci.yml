@@ -85,9 +85,14 @@ jobs:
           restore-keys: |
             ios-rebar3-${{ runner.os }}-
 
-      # The start script runs a cold `vite build` plus a `rebar3 compile` before
-      # it binds the port, and a macOS runner is slow enough to sit past a
-      # one-minute budget.
+      # On its own: a cold compile, rebar3's plugins included, takes minutes on this
+      # runner, more than the server is given to start.
+      - name: Compile arizona's e2e server
+        working-directory: _arizona
+        run: rebar3 as test compile
+
+      # The start script runs a `vite build` and checks the compile before it binds the
+      # port.
       - name: Start arizona's e2e server (port 4040; the Simulator reaches it on localhost)
         run: |
           make server > /tmp/arizona-server.log 2>&1 &

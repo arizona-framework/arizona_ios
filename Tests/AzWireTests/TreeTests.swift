@@ -39,12 +39,12 @@ final class TreeTests: XCTestCase {
 
     // Split at the first `:`, an op of the view `balance:F-0` changed the view `balance`.
     func testTargetOfAViewIdHoldingAColon() throws {
-        let plain = try XCTUnwrap(splitTarget("json_ticker:F-0t0"))
+        let plain = try XCTUnwrap(splitOpTarget("json_ticker:F-0t0"))
         XCTAssertEqual(plain.viewId, "json_ticker")
         XCTAssertEqual(plain.az, "F-0t0")
-        let colon = try XCTUnwrap(splitTarget("balance:F-0:C-1"))
+        let colon = try XCTUnwrap(splitOpTarget("balance:F-0:C-1"))
         XCTAssertEqual(colon.viewId, "balance:F-0")
         XCTAssertEqual(colon.az, "C-1")
-        XCTAssertNil(splitTarget("json_ticker"))
+        XCTAssertNil(splitOpTarget("json_ticker"))
     }
 }

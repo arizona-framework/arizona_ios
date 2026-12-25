@@ -876,7 +876,7 @@ public final class AzClient {
     // Resolve a top-level op's "ViewId:az" target within that view's own registry.
     // Nil when unknown (or unscoped) -- the caller warns and skips the op.
     private func resolve(_ target: String) -> Node? {
-        guard let (viewId, az) = splitTarget(target) else { return nil }
+        guard let (viewId, az) = splitOpTarget(target) else { return nil }
         return views[viewId]?[az]
     }
 
@@ -1091,7 +1091,7 @@ func commands(_ cmds: [JSONValue]) -> [[JSONValue]] {
 
 /// The view id and the az of a "ViewId:az" target, nil when it is unscoped. Split at the
 /// last `:`: a view id is the app's and may hold one, an az of the JSON target never does.
-func splitTarget(_ target: String) -> (viewId: String, az: String)? {
+func splitOpTarget(_ target: String) -> (viewId: String, az: String)? {
     guard let colon = target.lastIndex(of: ":") else { return nil }
     return (String(target[..<colon]), String(target[target.index(after: colon)...]))
 }

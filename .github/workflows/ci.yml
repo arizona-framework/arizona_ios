@@ -41,7 +41,9 @@ jobs:
         run: docker run --rm -v "$PWD":/pkg -w /pkg swift:6.1 swift test
 
   simulator-e2e:
-    runs-on: macos-latest
+    # Not `macos-latest`: GitHub's arm64 runners are short, and the job was cancelled
+    # each time before one took it.
+    runs-on: macos-26-intel
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

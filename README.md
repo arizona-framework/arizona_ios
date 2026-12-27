@@ -47,6 +47,10 @@ make e2e
 CI lives in `.github/workflows/ci.yml`. `ARIZONA_DIR=../arizona` points the targets at
 another arizona checkout.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## License
 
 [Apache License 2.0](LICENSE.md).

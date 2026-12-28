@@ -1,11 +1,14 @@
 ---
-# iOS client CI. Two jobs:
+# iOS client CI. Two test jobs:
 #   - logic: `swift test` in the official Swift image on Linux. The SwiftUI
 #     renderer compiles to an empty module there and is exercised below.
 #   - simulator-e2e (macOS): builds arizona's e2e test server from an arizona
 #     checkout, checks this client's wire codes against that checkout's headers,
 #     and drives the /json examples on an iOS Simulator, which reaches the host
-#     server on localhost directly.
+#     server on localhost directly. GitHub often has no Mac to give, so it runs
+#     only on pull requests that `changes` finds to need it, and by hand (Run
+#     workflow), not again on main. When no Mac came, retry-simulator.yml
+#     repeats it.
 #
 # The arizona it runs against is pinned in `.arizona-version`: an arizona
 # release tag, or `main` between releases. A tag means an arizona change never
@@ -41,7 +44,36 @@ jobs:
       - name: Run AzWire logic tests
         run: swift test
 
+  # Whether the pull request changes anything the Simulator could notice. A file
+  # not listed here counts as such.
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    outputs:
+      simulator: ${{ steps.changes.outputs.simulator }}
+    steps:
+      # The merge commit and its parents: the first one is the target branch.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Look for changes beyond texts and repository settings
+        id: changes
+        run: |
+          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          other=$(grep -vE '\.md$|^\.gitignore$|^\.github/(CODEOWNERS$|FUNDING\.yml$|renovate\.json$|ISSUE_TEMPLATE/|workflows/retry-simulator\.yml$)' <<< "$files" || true)
+          printf 'Needs the Simulator:\n%s\n' "${other:-nothing}"
+          if [ -n "$other" ]; then echo "simulator=true"; else echo "simulator=false"; fi >> "$GITHUB_OUTPUT"
+
+  # Skipped by `if` and not by a path filter on the workflow: a job skipped this
+  # way counts as passed where a check is required, a missing one waits forever.
+  # When `changes` fails, it runs.
   simulator-e2e:
+    needs: changes
+    if: >-
+      ${{ !cancelled() && github.event_name != 'push'
+      && needs.changes.outputs.simulator != 'false' }}
     runs-on: macos-26
     steps:
       - name: Checkout

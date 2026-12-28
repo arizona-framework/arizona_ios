@@ -1,0 +1,83 @@
+---
+# Repeats CI's simulator-e2e job when GitHub had no Mac for it. Such a job ends as
+# cancelled, with no step run and the annotation searched for below; one that ran
+# and failed, or that a newer push cancelled, has another and is left alone.
+#
+# It runs from main, with none of the pull request's code. The three repeats are one
+# job's loop, since a run repeated with GITHUB_TOKEN may start no workflow_run event.
+name: Retry the Simulator job
+
+"on":
+  workflow_run:
+    workflows:
+      - CI
+    types:
+      - completed
+
+permissions: {}
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.run_attempt == 1
+      && github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-26.04
+    # Three times: ten minutes of pause, and up to an hour for the job.
+    timeout-minutes: 220
+    permissions:
+      actions: write # to repeat the job
+      checks: read # for the annotation
+      contents: read # for the branch's newest commit
+    steps:
+      - name: Repeat the job while it gets no Mac
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          PAUSE: 600
+          POLL: 60
+        run: |
+          # The id of the run's latest simulator-e2e job, if it got no Mac.
+          job_without_mac() {
+            local id
+            id=$(gh api "repos/$REPO/actions/runs/$RUN/jobs" \
+              --jq '.jobs[] | select(.name == "simulator-e2e" and (.steps | length) == 0) | .id')
+            [ -n "$id" ] || return 0
+            gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message' \
+              | grep -q 'was not acquired by Runner' && echo "$id" || true
+          }
+
+          # Whether the run is still the one that counts. Repeating an older one
+          # would cancel the newer, as both are in one concurrency group.
+          still_newest() {
+            local commit newest
+            commit=$(gh api -X GET "repos/$HEAD_REPO/commits" -f sha="$BRANCH" -f per_page=1 \
+              --jq '.[0].sha') || return 1
+            [ "$commit" = "$SHA" ] || return 1
+            newest=$(gh api -X GET "repos/$REPO/actions/workflows/ci.yml/runs" \
+              -f head_sha="$SHA" -f event="$EVENT" -f per_page=1 --jq '.workflow_runs[0].id')
+            [ "$newest" = "$RUN" ]
+          }
+
+          for attempt in 1 2 3; do
+            job=$(job_without_mac)
+            if [ -z "$job" ]; then echo "Nothing to repeat."; exit 0; fi
+            echo "No Mac for the job. Repeat $attempt of 3 after a pause."
+            sleep "$PAUSE"
+            if ! still_newest; then echo "The branch has moved on or is gone."; exit 0; fi
+
+            before=$(gh api "repos/$REPO/actions/runs/$RUN" --jq .run_attempt)
+            gh api -X POST "repos/$REPO/actions/jobs/$job/rerun" --silent
+            until [ "$(gh api "repos/$REPO/actions/runs/$RUN" \
+              --jq "(.run_attempt > $before) and (.status == \"completed\")")" = true ]; do
+              sleep "$POLL"
+            done
+          done
+
+          if [ -n "$(job_without_mac)" ]; then
+            echo "::warning::simulator-e2e got no Mac in four tries. Run CI by hand later."
+          fi

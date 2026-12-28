@@ -32,4 +32,6 @@ uses another checkout.
   running server. It uses an iPhone 16; for another one, pass
   `DESTINATION='platform=iOS Simulator,name=...'`.
 
-CI runs the tests, the wire check and the end-to-end tests.
+CI runs the tests, and for pull requests that change more than texts the wire
+check and the end-to-end tests. Those need a Mac, which GitHub does not always have:
+a `simulator-e2e` that ends as cancelled is repeated by itself.

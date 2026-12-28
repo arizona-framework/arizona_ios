@@ -42,6 +42,18 @@ final class DispatchTests: XCTestCase {
         XCTAssertFalse(flatText(client.root!).contains("Count: 0"))
     }
 
+    // A view id is the app's and may hold a `:`, even one that ends like a target.
+    // Split anywhere but at the last `:`, its ops find no view and are dropped.
+    func testPatchesAViewWhoseIdHoldsAColon() {
+        for id in ["json_counter", "user:42", "json_counter:1M2KTR-1", "json_counter:1M2KTR-1t0", "a::"] {
+            let client = newClient(path: "/json/counter")
+            let frame = counterFrame.replacingOccurrences(of: ##"["json_counter","0"]"##, with: ##"["\##(id)","0"]"##)
+            client.handleText("{\"o\":[[8,\"\(id)\",\(frame)]]}")
+            client.handleText("{\"o\":[[0,\"\(id):1M2KTR-1t0\",\"1\"]]}")
+            XCTAssertTrue(flatText(client.root!).contains("Count: 1"), id)
+        }
+    }
+
     func testStreamInsertRemoveMovePatch() {
         let client = newClient(path: "/json/list")
         client.handleText("{\"o\":[[8,\"json_list\",\(listFrame)]]}")
